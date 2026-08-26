@@ -1,6 +1,6 @@
 target
 .git
 .gitignore
-benches
 README.md
 LICENSE
+static

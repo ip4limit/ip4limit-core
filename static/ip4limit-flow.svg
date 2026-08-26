@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="title description">
+  <title id="title">ip4limit backend decision flow</title>
+  <desc id="description">A client connects to a trusted backend. The backend sends the client IPv4 address to ip4limit and either continues after a 200 response or blocks an expensive download after a 429 response.</desc>
+
+  <defs>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#17356f" flood-opacity="0.10"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#326bd5"/>
+    </marker>
+  </defs>
+
+  <rect width="1600" height="900" rx="40" fill="#f4f7fc"/>
+
+  <text x="100" y="100" fill="#10224c" font-family="Noto Sans, sans-serif" font-size="54" font-weight="700">Backend rate-limit decision</text>
+  <text x="100" y="150" fill="#65738c" font-family="Noto Sans, sans-serif" font-size="25">One private call before expensive work</text>
+
+  <g filter="url(#shadow)">
+    <rect x="100" y="245" width="330" height="180" rx="24" fill="#ffffff" stroke="#d7e2f4" stroke-width="2"/>
+    <rect x="635" y="245" width="330" height="180" rx="24" fill="#ffffff" stroke="#d7e2f4" stroke-width="2"/>
+    <rect x="1170" y="245" width="330" height="180" rx="24" fill="#10224c"/>
+  </g>
+
+  <circle cx="265" cy="300" r="24" fill="#e8f0ff"/>
+  <circle cx="265" cy="293" r="8" fill="#326bd5"/>
+  <path d="M245 327c3-17 37-17 40 0" fill="none" stroke="#326bd5" stroke-width="7" stroke-linecap="round"/>
+  <text x="265" y="375" text-anchor="middle" fill="#10224c" font-family="Noto Sans, sans-serif" font-size="32" font-weight="700">Client</text>
+  <text x="265" y="405" text-anchor="middle" fill="#65738c" font-family="Noto Sans, sans-serif" font-size="20">203.0.113.10</text>
+
+  <rect x="775" y="276" width="50" height="44" rx="8" fill="#e8f0ff"/>
+  <path d="M786 291h28M786 302h20" stroke="#326bd5" stroke-width="5" stroke-linecap="round"/>
+  <text x="800" y="375" text-anchor="middle" fill="#10224c" font-family="Noto Sans, sans-serif" font-size="32" font-weight="700">Trusted backend</text>
+  <text x="800" y="405" text-anchor="middle" fill="#65738c" font-family="Noto Sans, sans-serif" font-size="20">Reads the real client IPv4</text>
+
+  <text x="1335" y="330" text-anchor="middle" fill="#ffffff" font-family="Noto Sans, sans-serif" font-size="43" font-weight="700">ip4limit</text>
+  <text x="1335" y="374" text-anchor="middle" fill="#b9cef5" font-family="Noto Sans, sans-serif" font-size="20">Fixed-window check</text>
+  <text x="1335" y="405" text-anchor="middle" fill="#b9cef5" font-family="Noto Sans, sans-serif" font-size="20">In-memory IPv4 counter</text>
+
+  <path d="M430 335H620" fill="none" stroke="#326bd5" stroke-width="5" marker-end="url(#arrow)"/>
+  <text x="525" y="310" text-anchor="middle" fill="#65738c" font-family="Noto Sans, sans-serif" font-size="18">request</text>
+
+  <path d="M965 335H1155" fill="none" stroke="#326bd5" stroke-width="5" marker-end="url(#arrow)"/>
+  <text x="1060" y="290" text-anchor="middle" fill="#326bd5" font-family="Noto Sans Mono, monospace" font-size="18">GET /check/</text>
+  <text x="1060" y="315" text-anchor="middle" fill="#326bd5" font-family="Noto Sans Mono, monospace" font-size="18">203.0.113.10</text>
+
+  <path d="M1335 425V505H800V555" fill="none" stroke="#326bd5" stroke-width="5" marker-end="url(#arrow)"/>
+  <path d="M800 555H545V558" fill="none" stroke="#326bd5" stroke-width="5" marker-end="url(#arrow)"/>
+  <path d="M800 555H1055V558" fill="none" stroke="#326bd5" stroke-width="5" marker-end="url(#arrow)"/>
+  <text x="1090" y="490" text-anchor="middle" fill="#65738c" font-family="Noto Sans, sans-serif" font-size="18">fast status response</text>
+
+  <g filter="url(#shadow)">
+    <rect x="330" y="570" width="430" height="170" rx="24" fill="#ffffff" stroke="#bfe5d2" stroke-width="2"/>
+    <rect x="840" y="570" width="430" height="170" rx="24" fill="#ffffff" stroke="#f0c7c7" stroke-width="2"/>
+  </g>
+
+  <rect x="365" y="605" width="108" height="48" rx="24" fill="#16865a"/>
+  <text x="419" y="637" text-anchor="middle" fill="#ffffff" font-family="Noto Sans, sans-serif" font-size="22" font-weight="700">200 OK</text>
+  <text x="365" y="690" fill="#10224c" font-family="Noto Sans, sans-serif" font-size="28" font-weight="700">Continue normal logic</text>
+  <text x="365" y="720" fill="#65738c" font-family="Noto Sans, sans-serif" font-size="19">The address is within its limit.</text>
+
+  <rect x="875" y="605" width="108" height="48" rx="24" fill="#c83f49"/>
+  <text x="929" y="637" text-anchor="middle" fill="#ffffff" font-family="Noto Sans, sans-serif" font-size="22" font-weight="700">429</text>
+  <text x="875" y="690" fill="#10224c" font-family="Noto Sans, sans-serif" font-size="28" font-weight="700">Block expensive work</text>
+  <text x="875" y="720" fill="#65738c" font-family="Noto Sans, sans-serif" font-size="19">Deny or delay the file download.</text>
+
+  <rect x="100" y="810" width="1400" height="1" fill="#d7e2f4"/>
+  <circle cx="115" cy="850" r="8" fill="#16865a"/>
+  <text x="138" y="858" fill="#53627b" font-family="Noto Sans, sans-serif" font-size="21">Private network: only the trusted backend can call ip4limit.</text>
+</svg>

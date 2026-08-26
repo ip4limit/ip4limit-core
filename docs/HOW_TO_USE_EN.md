@@ -6,6 +6,8 @@
 
 Your trusted backend sends a client IPv4 address to ip4limit before allowing an expensive action such as a large file download.
 
+![ip4limit backend decision flow](../static/ip4limit-flow.svg)
+
 ```text
 Client ──► Your backend ──► GET /check/{client_ipv4} ──► ip4limit
                 │                                      │
@@ -46,17 +48,14 @@ Keep ip4limit private. Only your backend should be able to call it. Good locatio
 
 Do not expose `/check/{ipv4}` to the public internet. Public callers could submit arbitrary addresses and corrupt other users' counters.
 
-## Install with Docker
+## Installation options
 
-Build the image:
+### 1. Run the official image
 
-```bash
-docker build -t ip4limit .
-```
-
-Create a private network and start the service:
+The official image is [`kimc1992/ip4limit-core`](https://hub.docker.com/repository/docker/kimc1992/ip4limit-core/general). Pin the version in production so deployments remain reproducible:
 
 ```bash
+docker pull kimc1992/ip4limit-core:0.1.0
 docker network create backend-private
 
 docker run -d \
@@ -65,28 +64,117 @@ docker run -d \
   --network backend-private \
   -e LIMIT=20 \
   -e INTERVAL=60 \
-  ip4limit
+  kimc1992/ip4limit-core:0.1.0
 ```
 
-Connect your backend container to the same `backend-private` network. It can reach the service at `http://ip4limit:3000` without publishing the port to the internet.
+Connect your backend container to the same `backend-private` network. It can reach ip4limit at `http://ip4limit:3000` without publishing the port.
 
-For local testing only, publish the port:
+For local testing only, publish the service on loopback:
 
 ```bash
 docker run --rm \
   -e LIMIT=20 \
   -e INTERVAL=60 \
   -p 127.0.0.1:3000:3000 \
-  ip4limit
+  kimc1992/ip4limit-core:0.1.0
 ```
 
-## Install from source
+The current documented release is `0.1.0`. You may replace it with `latest` if that tag is published and you intentionally want deployments to follow future releases automatically. A numbered tag is recommended for production.
 
-Stable Rust 1.86 or newer is required.
+### 2. Run the official image on Kubernetes
+
+This creates one Deployment and one private `ClusterIP` Service:
 
 ```bash
+kubectl apply -f - <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ip4limit
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ip4limit
+  template:
+    metadata:
+      labels:
+        app: ip4limit
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ip4limit
+          image: kimc1992/ip4limit-core:0.1.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: LIMIT
+              value: "20"
+            - name: INTERVAL
+              value: "60"
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ip4limit
+spec:
+  type: ClusterIP
+  selector:
+    app: ip4limit
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+EOF
+```
+
+Backends in the same Kubernetes cluster can call `http://ip4limit:3000`. Do not create a public `LoadBalancer` or Ingress for this service.
+
+### 3. Clone and build
+
+Stable Rust 1.86 or newer is required:
+
+```bash
+git clone https://github.com/ip4limit/ip4limit-core.git
+cd ip4limit-core
 cargo build --locked --release
 LIMIT=20 INTERVAL=60 ./target/release/ip4limit
+```
+
+To build a local container instead:
+
+```bash
+git clone https://github.com/ip4limit/ip4limit-core.git
+cd ip4limit-core
+docker build -t ip4limit:local .
 ```
 
 ## Configuration

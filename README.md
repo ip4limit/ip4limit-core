@@ -1,78 +1,121 @@
 # ip4limit
 
-A minimal, high-performance IPv4 rate limiter written in Rust.
+## One user should never own your server.
 
-`ip4limit` exposes an Axum endpoint backed by an in-memory fixed-window limiter. A trusted backend supplies the client IPv4 address in the URL path. `/health` bypasses the limiter.
+A download is useful once. Requested a thousand times, it becomes a bill, a bottleneck, and an outage waiting to happen.
 
-The source is split into three small areas:
+ip4limit gives your backend one clear answer before expensive work begins:
 
-- `controllers`: HTTP routing and responses
-- `services`: independently testable and benchmarkable limiter logic
-- `models`: configuration and shared application state
-
-## Build
-
-Stable Rust 1.86 or newer is required.
-
-```sh
-cargo build --release
+```text
+200  → continue
+429  → stop
 ```
 
-## Run
+That is the whole idea.
 
-`LIMIT` and `INTERVAL` are required. `PORT` defaults to `3000`.
+![Backend rate-limit decision](static/ip4limit-flow.svg)
 
-```sh
-LIMIT=100 INTERVAL=60 PORT=3000 cargo run --release
+## Protect the moment that costs you
+
+Before generating a file, issuing a signed download URL, or starting a large transfer, send the client IPv4 address to ip4limit.
+
+If the address is within its limit, your backend continues. If it is over the limit, your backend can refuse the expensive operation before spending the resources.
+
+No database. No Redis. No account system. No dashboard to operate.
+
+Just a small service that remembers two numbers for each IPv4 address and returns `200` or `429`.
+
+## Small enough to trust
+
+- One process
+- One CPU core
+- In-memory decisions
+- Predictable fixed windows
+- IPv4 only
+- A health endpoint that never consumes quota
+- An optional best-effort webhook when an address becomes blocked
+
+Keep it beside your backend on a private network. Give the backend a 100 ms total timeout. If ip4limit is unavailable, continue normally. Your application stays available; expensive repeat requests become easy to refuse.
+
+## Pure limiter benchmark
+
+These numbers measure only the in-memory rate-limit decision—not HTTP, TCP, Axum, or network latency. Results vary by CPU.
+
+| Core operation | Measured time | Approximate throughput |
+| --- | ---: | ---: |
+| Existing allowed IPv4 | 3.80 ns | 263 million decisions/sec |
+| Existing blocked IPv4 | 4.17 ns | 240 million decisions/sec |
+| Window rollover | 3.70 ns | 271 million decisions/sec |
+| Newly blocked on rollover | 3.74 ns | 268 million decisions/sec |
+| Insert 1,000 new IPv4 addresses | 16.6 µs/batch | 60 million addresses/sec |
+| Insert 100,000 new IPv4 addresses | 1.49 ms/batch | 67 million addresses/sec |
+
+Run the benchmark on your machine:
+
+```bash
+cargo bench --bench limiter
 ```
 
-### Docker
+## Start in one minute
 
-Build the minimal, statically linked container image:
+Use the official image with a pinned release:
 
-```sh
-docker build -t ip4limit .
-```
+```bash
+docker pull kimc1992/ip4limit-core:0.1.0
 
-Run it with the required configuration:
-
-```sh
 docker run --rm \
-  -e LIMIT=100 \
+  -e LIMIT=20 \
   -e INTERVAL=60 \
-  -e BLOCKED_WEBHOOK_URL=https://backend.example/internal/blocked-ip \
   -p 127.0.0.1:3000:3000 \
-  ip4limit
+  kimc1992/ip4limit-core:0.1.0
 ```
 
-Set `-e PORT=3000` only when overriding the default. The runtime image is
-`scratch`, contains no shell, and runs as a non-root user.
+Ask about an address:
 
-| Variable | Meaning | Default |
-| --- | --- | --- |
-| `LIMIT` | Requests allowed per IPv4 address in each window | required |
-| `INTERVAL` | Fixed-window duration in seconds; must be greater than zero | required |
-| `PORT` | IPv4 listening port | `3000` |
-| `BLOCKED_WEBHOOK_URL` | Optional endpoint notified once when an IP first exceeds its limit in a window | unset |
-
-The window ID is `unix_timestamp_seconds / INTERVAL`. State is held only in memory and is lost on restart. The process binds to `0.0.0.0`, so IPv6 connections are rejected by the listener.
-
-## Try it
-
-```sh
-curl -i http://127.0.0.1:3000/health
+```bash
 curl -i http://127.0.0.1:3000/check/203.0.113.10
 ```
 
-`/check/{ipv4}` returns `200 OK` through the configured limit and `429 Too Many Requests` afterward. Invalid addresses and IPv6 are rejected. `/health` always returns `200 OK` without consuming quota.
+With `LIMIT=20`, requests 1–20 return `200 OK`. Request 21 and later return `429 Too Many Requests` until the next window.
 
-Keep ip4limit on a private network that only the trusted backend can access. The optional webhook sends `POST` with `{"ip":"203.0.113.10"}` in the body. Delivery uses a bounded queue and never delays `/check`; failures and queue overflow are intentionally ignored.
+Check health without consuming quota:
 
-For the complete deployment and integration guide, see [docs/HOW_TO_USE_EN.md](docs/HOW_TO_USE_EN.md).
-
-## Test and benchmark
-
-```sh
-cargo test
-cargo bench
+```bash
+curl -i http://127.0.0.1:3000/health
 ```
+
+> `/check/{ipv4}` trusts the address supplied by the caller. Keep ip4limit private and allow only your backend to reach it.
+
+## Read the guide in your language
+
+| Language | Online guide | PDF |
+| --- | --- | --- |
+| English | [How to use](docs/HOW_TO_USE_EN.md) | [PDF](docs/pdfs/how-to-use-en.pdf) |
+| 한국어 | [사용 가이드](docs/HOW_TO_USE_KO.md) | [PDF](docs/pdfs/how-to-use-ko.pdf) |
+| 简体中文 | [使用指南](docs/HOW_TO_USE_ZH_CN.md) | [PDF](docs/pdfs/how-to-use-zh-cn.pdf) |
+| Español | [Guía de uso](docs/HOW_TO_USE_ES.md) | [PDF](docs/pdfs/how-to-use-es.pdf) |
+| 日本語 | [利用ガイド](docs/HOW_TO_USE_JA.md) | [PDF](docs/pdfs/how-to-use-ja.pdf) |
+
+The guides include Docker, Kubernetes, source builds, backend integration, webhook behavior, memory monitoring, and daily restart guidance.
+
+## Configuration
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `LIMIT` | Yes | — | Requests allowed per IPv4 address in one window |
+| `INTERVAL` | Yes | — | Fixed-window duration in seconds; greater than zero |
+| `PORT` | No | `3000` | IPv4 listening port |
+| `BLOCKED_WEBHOOK_URL` | No | — | HTTP(S) callback for a newly blocked address |
+
+## Build and verify
+
+Stable Rust 1.86 or newer is required.
+
+```bash
+git clone https://github.com/ip4limit/ip4limit-core.git
+cd ip4limit-core
+cargo test --all-targets
+cargo build --locked --release
+```
+
+ip4limit is intentionally not a CDN, firewall, or complete DDoS platform. It solves one smaller problem exceptionally well: deciding whether one IPv4 address should be allowed to start another expensive backend operation.
