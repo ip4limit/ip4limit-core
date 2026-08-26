@@ -13,3 +13,13 @@ Choose your language:
 Shared deployment resource:
 
 - [Kubernetes manifest](kubernetes.yaml)
+
+## Regenerate the PDFs
+
+Run from the repository root with Google Chrome or Chromium installed:
+
+```bash
+node scripts/render-doc-pdfs.mjs
+```
+
+Set `CHROME_BIN` when the browser executable has a different name or path.

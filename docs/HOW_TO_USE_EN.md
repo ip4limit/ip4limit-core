@@ -83,77 +83,10 @@ The current documented release is `0.1.0`. You may replace it with `latest` if t
 
 ### 2. Run the official image on Kubernetes
 
-This creates one Deployment and one private `ClusterIP` Service:
+After cloning the repository, apply the shared manifest:
 
 ```bash
-kubectl apply -f - <<'EOF'
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: ip4limit
-spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: ip4limit
-  template:
-    metadata:
-      labels:
-        app: ip4limit
-    spec:
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: ip4limit
-          image: kimc1992/ip4limit-core:0.1.0
-          imagePullPolicy: IfNotPresent
-          env:
-            - name: LIMIT
-              value: "20"
-            - name: INTERVAL
-              value: "60"
-          ports:
-            - name: http
-              containerPort: 3000
-          readinessProbe:
-            httpGet:
-              path: /health
-              port: http
-          livenessProbe:
-            httpGet:
-              path: /health
-              port: http
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              cpu: 500m
-              memory: 256Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: ip4limit
-spec:
-  type: ClusterIP
-  selector:
-    app: ip4limit
-  ports:
-    - name: http
-      port: 3000
-      targetPort: http
-EOF
+kubectl apply -f docs/kubernetes.yaml
 ```
 
 Backends in the same Kubernetes cluster can call `http://ip4limit:3000`. Do not create a public `LoadBalancer` or Ingress for this service.

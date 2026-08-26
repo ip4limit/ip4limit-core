@@ -12,6 +12,10 @@ Las descargas grandes y la generación de archivos pueden consumir mucho ancho d
 - `429 Too Many Requests`: superó el límite; bloquea la descarga o la operación costosa.
 - Si no hay respuesta, recomendamos esperar como máximo 100 ms y continuar normalmente (fail open).
 
+`/health` siempre devuelve `200 OK` sin consumir cuota. Las direcciones IPv6 y las direcciones no válidas se rechazan.
+
+ip4limit no descarga archivos, no actúa como proxy de tráfico ni toma decisiones sobre tu aplicación. Solo entrega al backend un `200` o `429` rápido; el backend decide qué hacer después.
+
 ## Cómo funciona
 
 ```text
@@ -20,9 +24,25 @@ window_id = unix_timestamp_seconds / INTERVAL
 
 Por cada IPv4 solamente se guardan el `window_id` actual y el `count`. Las primeras `LIMIT` solicitudes reciben `200`; las siguientes reciben `429`. El contador se reinicia cuando esa dirección vuelve en una ventana nueva.
 
-## Instalación 1 — Imagen oficial de Docker
+No existen temporizadores por IP ni se almacenan marcas de tiempo de cada solicitud.
 
-En producción recomendamos fijar la versión para obtener despliegues reproducibles.
+## Configuración recomendada para un solo servidor
+
+Un único proceso de ip4limit es suficiente para este caso de uso. No necesitas alta disponibilidad cuando un fallo temporal del limitador debe permitir que la lógica normal del backend continúe.
+
+Mantén ip4limit en una red privada. Solo el backend de confianza debe poder llamarlo. Algunas ubicaciones adecuadas son:
+
+- El mismo servidor mediante una red privada de contenedores
+- `127.0.0.1` cuando se ejecuta directamente en el host
+- Una subred VPC privada protegida mediante reglas de firewall
+
+No expongas `/check/{ipv4}` a Internet. Un cliente público podría enviar direcciones arbitrarias y alterar los contadores de otros usuarios.
+
+## Opciones de instalación
+
+### 1. Ejecutar la imagen oficial
+
+La imagen oficial es [`kimc1992/ip4limit-core`](https://hub.docker.com/repository/docker/kimc1992/ip4limit-core/general). En producción recomendamos fijar la versión para obtener despliegues reproducibles.
 
 ```bash
 docker pull kimc1992/ip4limit-core:0.1.0
@@ -39,7 +59,19 @@ docker run -d \
 
 Conecta el backend a `backend-private` y llama a `http://ip4limit:3000`. No hace falta publicar el puerto.
 
-## Instalación 2 — Kubernetes
+Solo para pruebas locales, publica el servicio en la interfaz de loopback:
+
+```bash
+docker run --rm \
+  -e LIMIT=20 \
+  -e INTERVAL=60 \
+  -p 127.0.0.1:3000:3000 \
+  kimc1992/ip4limit-core:0.1.0
+```
+
+La versión documentada actualmente es `0.1.0`. Puedes sustituirla por `latest` si esa etiqueta está publicada y quieres seguir automáticamente versiones futuras. Para producción se recomienda una etiqueta numerada.
+
+### 2. Ejecutar la imagen oficial en Kubernetes
 
 Después de clonar el repositorio, aplica el manifiesto compartido:
 
@@ -49,7 +81,7 @@ kubectl apply -f docs/kubernetes.yaml
 
 El manifiesto utiliza la imagen oficial `0.1.0`, una réplica, un servicio `ClusterIP` privado, sondas de salud, límites de recursos y ejecución sin root. El backend llama a `http://ip4limit:3000` dentro del clúster. No crees un Ingress o LoadBalancer público.
 
-## Instalación 3 — Compilar desde Git
+### 3. Clonar y compilar
 
 Requiere Rust 1.86 o posterior.
 
@@ -58,6 +90,14 @@ git clone https://github.com/ip4limit/ip4limit-core.git
 cd ip4limit-core
 cargo build --locked --release
 LIMIT=20 INTERVAL=60 ./target/release/ip4limit
+```
+
+Para crear una imagen local en su lugar:
+
+```bash
+git clone https://github.com/ip4limit/ip4limit-core.git
+cd ip4limit-core
+docker build -t ip4limit:local .
 ```
 
 ## Configuración
@@ -69,6 +109,8 @@ LIMIT=20 INTERVAL=60 ./target/release/ip4limit
 | `PORT` | No | `3000` | Puerto de escucha IPv4 |
 | `BLOCKED_WEBHOOK_URL` | No | — | URL HTTP(S) llamada cuando una IP se bloquea por primera vez |
 
+Una configuración no válida provoca un error claro durante el arranque.
+
 ## Llamar a la API
 
 ```bash
@@ -76,9 +118,28 @@ curl -i http://127.0.0.1:3000/check/203.0.113.10
 curl -i http://127.0.0.1:3000/health
 ```
 
+`/health` comprueba el estado del servicio sin consumir cuota. Con `LIMIT=2`, una misma dirección IPv4 recibe:
+
+```text
+Solicitud 1 → 200 OK
+Solicitud 2 → 200 OK
+Solicitud 3 → 429 Too Many Requests
+Solicitud 4 → 429 Too Many Requests
+```
+
+Cada dirección IPv4 tiene un contador independiente.
+
 El backend debe obtener la IPv4 real desde un proxy o una configuración de servidor de confianza. `/check/{ipv4}` solo debe estar disponible en una red privada.
 
 ## Lógica recomendada para el backend
+
+Lee la dirección real del cliente en el backend de confianza, comprueba que sea IPv4 y llama a:
+
+```text
+GET http://ip4limit:3000/check/{client_ipv4}
+```
+
+Usa un tiempo de espera total corto. Se recomienda un máximo de **100 ms** cuando la disponibilidad de la aplicación principal sea más importante que aplicar el límite estrictamente.
 
 ```text
 200 en menos de 100 ms → continuar normalmente
@@ -86,15 +147,43 @@ El backend debe obtener la IPv4 real desde un proxy o una configuración de serv
 timeout/error de conexión → continuar normalmente (fail open)
 ```
 
+Nunca aceptes un encabezado IP proporcionado por el cliente sin haber establecido antes un límite de proxies de confianza.
+
+## Protección de descargas de archivos
+
+Antes de iniciar una descarga grande o costosa, consulta a ip4limit por la dirección del usuario. Cuando la respuesta sea `429`, el backend puede:
+
+- Devolver su propia respuesta `429`
+- Negarse a generar una URL de descarga firmada
+- Omitir una operación costosa de generación de archivos
+- Registrar un evento de seguridad
+
+Esto protege el trabajo del backend frente a solicitudes repetidas desde una dirección. No sustituye a una CDN, un firewall o la protección DDoS de red, porque el tráfico ya ha llegado a tu infraestructura.
+
 ## Webhook de bloqueo
 
 Con `BLOCKED_WEBHOOK_URL`, ip4limit envía de forma asíncrona una notificación la primera vez que una IP se bloquea en cada ventana:
 
-```json
+```bash
+BLOCKED_WEBHOOK_URL=https://backend.example/internal/blocked-ip
+```
+
+```http
+POST /internal/blocked-ip
+Content-Type: application/json
+
 {"ip":"203.0.113.10"}
 ```
 
 El webhook nunca retrasa `/check`. Si la cola está llena o el envío falla, la notificación se descarta para proteger la estabilidad del limiter.
+
+La entrega tiene estos límites:
+
+- Las notificaciones entran en una cola limitada a 1.024 elementos.
+- Un trabajador las entrega de forma secuencial.
+- Cada entrega tiene un tiempo de espera de un segundo.
+- Los fallos no se reintentan ni se notifican.
+- Una cola llena descarta las notificaciones nuevas.
 
 ## Memoria y reinicio
 
@@ -105,3 +194,23 @@ docker stats ip4limit --no-stream
 ```
 
 Un reinicio diario borra el estado en memoria y todos los contadores.
+
+No existe deliberadamente un endpoint público de memoria. Exponer datos internos del proceso aumenta la superficie de ataque, mientras que el runtime del contenedor ya ofrece mediciones más seguras.
+
+Puedes programar el reinicio diario así:
+
+```cron
+0 4 * * * /usr/bin/docker restart ip4limit
+```
+
+El reinicio también restablece todos los límites. Elige una hora de poca actividad adecuada para tu servicio.
+
+## Lista de comprobación operativa
+
+- Mantén ip4limit accesible únicamente desde el backend de confianza.
+- Ajusta `LIMIT` e `INTERVAL` según el comportamiento legítimo observado.
+- Usa un timeout de 100 ms y fail open si la disponibilidad es prioritaria.
+- Sirve los archivos públicos grandes mediante una CDN o almacenamiento de objetos.
+- Supervisa la memoria mediante herramientas del host o del contenedor.
+- Reinicia diariamente si quieres limitar de forma sencilla el crecimiento del mapa en memoria.
+- Trata el webhook como información de mejor esfuerzo, nunca como una transacción obligatoria.
