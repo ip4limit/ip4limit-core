@@ -1,0 +1,27 @@
+[package]
+name = "ip4limit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.86"
+description = "A minimal, high-performance IPv4 rate limiter written in Rust."
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+axum = "0.8"
+hashbrown = "0.17.1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[[bench]]
+name = "limiter"
+harness = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+strip = "symbols"
