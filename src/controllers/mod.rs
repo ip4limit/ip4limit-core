@@ -35,8 +35,9 @@ pub fn router(state: SharedState) -> Router {
 ///
 /// # Returns
 ///
-/// `200 OK` when allowed, `429 Too Many Requests` when over limit, or an
-/// error status when the supplied address or process state is invalid.
+/// `200 OK` when allowed or observing, `429 Too Many Requests` when over the
+/// limit in enforce mode, or an error status when the supplied address or
+/// process state is invalid.
 async fn check(
     State(state): State<SharedState>,
     Path(ip): Path<Ipv4Addr>,
@@ -55,15 +56,23 @@ async fn check(
         limiter.check_result(ip, now.as_secs())
     };
 
+    let over_limit_response = || {
+        if state.mode.enforces() {
+            (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded\n")
+        } else {
+            (StatusCode::OK, "OK\n")
+        }
+    };
+
     match result {
         CheckResult::Allowed => (StatusCode::OK, "OK\n"),
         CheckResult::NewlyBlocked => {
             if let Some(webhook) = &state.blocked_webhook {
                 webhook.notify(ip);
             }
-            (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded\n")
+            over_limit_response()
         }
-        CheckResult::Blocked => (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded\n"),
+        CheckResult::Blocked => over_limit_response(),
     }
 }
 

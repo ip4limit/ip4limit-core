@@ -21,13 +21,18 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ip4limit
-          image: kimc1992/ip4limit-core:0.1.0
+          image: kimc1992/ip4limit-core:0.2.0
           imagePullPolicy: IfNotPresent
           env:
+            # Backend protection limits, not per-user quotas.
+            # Shared NATs may represent thousands of legitimate users.
+            # Submit the original client IPv4, never a CDN or proxy address.
             - name: LIMIT
-              value: "20"
+              value: "10000"
             - name: INTERVAL
               value: "60"
+            - name: MODE
+              value: "enforce"
           ports:
             - name: http
               containerPort: 3000

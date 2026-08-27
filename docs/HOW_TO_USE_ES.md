@@ -4,12 +4,14 @@
 
 ## El problema que resuelve
 
-Las descargas grandes y la generación de archivos pueden consumir mucho ancho de banda y CPU cuando una misma persona las solicita repetidamente. Antes de iniciar ese trabajo, el backend entrega la IPv4 del cliente a ip4limit.
+Las descargas grandes y la generación de archivos pueden consumir mucho ancho de banda y CPU cuando el tráfico procedente de una IPv4 pública se dispara. Antes de iniciar ese trabajo, el backend entrega la IPv4 del cliente a ip4limit.
+
+Estos son límites de protección del backend, no cuotas por usuario. ip4limit no presupone que una IPv4 represente a una sola persona: una NAT compartida de una universidad, empresa u operador puede representar a miles de usuarios legítimos.
 
 ![Flujo de decisión de ip4limit](../static/ip4limit-flow.svg)
 
-- `200 OK`: la dirección está dentro del límite; continúa la lógica normal.
-- `429 Too Many Requests`: superó el límite; bloquea la descarga o la operación costosa.
+- `200 OK`: la dirección está dentro del límite o el servicio está en modo `observe`; continúa la lógica normal.
+- `429 Too Many Requests`: superó el límite en modo `enforce`; bloquea la descarga o la operación costosa.
 - Si no hay respuesta, recomendamos esperar como máximo 100 ms y continuar normalmente (fail open).
 
 `/health` siempre devuelve `200 OK` sin consumir cuota. Las direcciones IPv6 y las direcciones no válidas se rechazan.
@@ -45,16 +47,17 @@ No expongas `/check/{ipv4}` a Internet. Un cliente público podría enviar direc
 La imagen oficial es [`kimc1992/ip4limit-core`](https://hub.docker.com/repository/docker/kimc1992/ip4limit-core/general). En producción recomendamos fijar la versión para obtener despliegues reproducibles.
 
 ```bash
-docker pull kimc1992/ip4limit-core:0.1.0
+docker pull kimc1992/ip4limit-core:0.2.0
 docker network create backend-private
 
 docker run -d \
   --name ip4limit \
   --restart unless-stopped \
   --network backend-private \
-  -e LIMIT=20 \
+  -e LIMIT=10000 \
   -e INTERVAL=60 \
-  kimc1992/ip4limit-core:0.1.0
+  -e MODE=enforce \
+  kimc1992/ip4limit-core:0.2.0
 ```
 
 Conecta el backend a `backend-private` y llama a `http://ip4limit:3000`. No hace falta publicar el puerto.
@@ -63,13 +66,14 @@ Solo para pruebas locales, publica el servicio en la interfaz de loopback:
 
 ```bash
 docker run --rm \
-  -e LIMIT=20 \
+  -e LIMIT=10000 \
   -e INTERVAL=60 \
+  -e MODE=enforce \
   -p 127.0.0.1:3000:3000 \
-  kimc1992/ip4limit-core:0.1.0
+  kimc1992/ip4limit-core:0.2.0
 ```
 
-La versión documentada actualmente es `0.1.0`. Puedes sustituirla por `latest` si esa etiqueta está publicada y quieres seguir automáticamente versiones futuras. Para producción se recomienda una etiqueta numerada.
+La versión documentada actualmente es `0.2.0`. Puedes sustituirla por `latest` si esa etiqueta está publicada y quieres seguir automáticamente versiones futuras. Para producción se recomienda una etiqueta numerada.
 
 ### 2. Ejecutar la imagen oficial en Kubernetes
 
@@ -79,7 +83,7 @@ Después de clonar el repositorio, aplica el manifiesto compartido:
 kubectl apply -f docs/kubernetes.yaml
 ```
 
-El manifiesto utiliza la imagen oficial `0.1.0`, una réplica, un servicio `ClusterIP` privado, sondas de salud, límites de recursos y ejecución sin root. El backend llama a `http://ip4limit:3000` dentro del clúster. No crees un Ingress o LoadBalancer público.
+El manifiesto utiliza la imagen oficial `0.2.0`, una réplica, un servicio `ClusterIP` privado, sondas de salud, límites de recursos y ejecución sin root. El backend llama a `http://ip4limit:3000` dentro del clúster. No crees un Ingress o LoadBalancer público.
 
 ### 3. Clonar y compilar
 
@@ -89,7 +93,7 @@ Requiere Rust 1.86 o posterior.
 git clone https://github.com/ip4limit/ip4limit-core.git
 cd ip4limit-core
 cargo build --locked --release
-LIMIT=20 INTERVAL=60 ./target/release/ip4limit
+LIMIT=10000 INTERVAL=60 MODE=enforce ./target/release/ip4limit
 ```
 
 Para crear una imagen local en su lugar:
@@ -107,9 +111,14 @@ docker build -t ip4limit:local .
 | `LIMIT` | Sí | — | Solicitudes permitidas por IPv4 y ventana |
 | `INTERVAL` | Sí | — | Duración de la ventana en segundos; mayor que 0 |
 | `PORT` | No | `3000` | Puerto de escucha IPv4 |
-| `BLOCKED_WEBHOOK_URL` | No | — | URL HTTP(S) llamada cuando una IP se bloquea por primera vez |
+| `MODE` | No | `enforce` | `observe` informa sin rechazar; `enforce` devuelve `429` |
+| `BLOCKED_WEBHOOK_URL` | No | — | URL HTTP(S) llamada cuando una IP supera el límite por primera vez en una ventana |
 
 Una configuración no válida provoca un error claro durante el arranque.
+
+`LIMIT` es un límite de protección del backend, no una cuota por usuario. Calcúlalo a partir del coste de una operación aceptada y del trabajo que el backend puede soportar con seguridad durante `INTERVAL`. Ten en cuenta también universidades, empresas, NAT de operadores y otras redes donde muchos usuarios comparten una IPv4 pública. Los valores de ejemplo `LIMIT=10000` e `INTERVAL=60` no son valores predeterminados universales para producción.
+
+Para un despliegue seguro, empieza con `MODE=observe` y configura `BLOCKED_WEBHOOK_URL`. El limitador sigue contando y envía el webhook una vez cuando una IPv4 supera por primera vez el límite en cada ventana, pero todas las comprobaciones devuelven `200`. Después de revisar el tráfico real de IP compartidas, cambia a `MODE=enforce` para devolver `429`. Los valores de modo desconocidos impiden el arranque. El modo de observación sin webhook está permitido, pero muestra una advertencia porque los eventos de exceso no son visibles externamente.
 
 ## Llamar a la API
 
@@ -147,7 +156,7 @@ Usa un tiempo de espera total corto. Se recomienda un máximo de **100 ms** cuan
 timeout/error de conexión → continuar normalmente (fail open)
 ```
 
-Nunca aceptes un encabezado IP proporcionado por el cliente sin haber establecido antes un límite de proxies de confianza.
+Envía siempre la IPv4 pública del cliente original, no la dirección de una CDN, un proxy inverso, un balanceador de carga o una puerta de enlace NAT. Confía en los encabezados de IP reenviada solo cuando el remitente inmediato sea un proxy configurado explícitamente como fiable; de lo contrario, los clientes pueden falsificar direcciones para eludir el limitador o corromper sus contadores. Si no puedes recuperar de forma segura la IPv4 original del cliente, no uses ip4limit en ese punto de integración.
 
 ## Protección de descargas de archivos
 
@@ -160,9 +169,9 @@ Antes de iniciar una descarga grande o costosa, consulta a ip4limit por la direc
 
 Esto protege el trabajo del backend frente a solicitudes repetidas desde una dirección. No sustituye a una CDN, un firewall o la protección DDoS de red, porque el tráfico ya ha llegado a tu infraestructura.
 
-## Webhook de bloqueo
+## Webhook de exceso del límite
 
-Con `BLOCKED_WEBHOOK_URL`, ip4limit envía de forma asíncrona una notificación la primera vez que una IP se bloquea en cada ventana:
+Con `BLOCKED_WEBHOOK_URL`, ip4limit envía de forma asíncrona una notificación la primera vez que una IP supera el límite en cada ventana, tanto en modo `observe` como `enforce`:
 
 ```bash
 BLOCKED_WEBHOOK_URL=https://backend.example/internal/blocked-ip
@@ -214,3 +223,37 @@ El reinicio también restablece todos los límites. Elige una hora de poca activ
 - Supervisa la memoria mediante herramientas del host o del contenedor.
 - Reinicia diariamente si quieres limitar de forma sencilla el crecimiento del mapa en memoria.
 - Trata el webhook como información de mejor esfuerzo, nunca como una transacción obligatoria.
+
+## Cuándo usar ip4limit
+
+### Cuando se dispara el tráfico desde una IP
+
+Si una IPv4 pública envía de repente decenas de miles de solicitudes, MinIO y el backend siguen consumiendo recursos para procesarlas.
+
+ip4limit deja pasar el tráfico hasta el límite y detiene las solicitudes adicionales antes de iniciar el trabajo costoso.
+
+```text
+Dentro del límite → 200 OK → continuar el trabajo
+Fuera del límite  → 429    → detener el trabajo costoso
+```
+
+Empieza con `MODE=observe` para ver qué IP quedarían limitadas. Cuando encuentres un límite adecuado para el tráfico real, cambia a `MODE=enforce`.
+
+### Cuando se solicitan objetos inexistentes de MinIO
+
+Un atacante puede generar nombres de objetos aleatorios y obligar a MinIO a buscar archivos que no existen. En este caso, una instancia dedicada de ip4limit puede contar solo las respuestas `404 Not Found`. Los segmentos de vídeo correctos y los objetos existentes no aumentan el contador de 404.
+
+```text
+Objeto existente → servir normalmente
+MinIO 404        → registrar un fallo
+404 repetidos    → devolver 429 y bloquear brevemente solicitudes posteriores
+```
+
+### Notas de integración
+
+- Usa la IPv4 pública del cliente original, no la dirección de una CDN, proxy, balanceador o puerta de enlace.
+- Confía en encabezados de IP reenviada solo cuando procedan de proxies explícitamente fiables.
+- Varios usuarios legítimos pueden compartir una IPv4 pública; mide primero con `MODE=observe`.
+- Cerca del cambio de una ventana fija puede pasar casi `2 × LIMIT` en poco tiempo.
+- Ejecuta procesos de ip4limit separados cuando las políticas de tráfico alto y 404 necesiten ajustes distintos.
+- El 404 se registra después de llegar a MinIO. El backend debe guardar brevemente el resultado `429`, o usar el Webhook para que otro componente bloquee las solicitudes posteriores.

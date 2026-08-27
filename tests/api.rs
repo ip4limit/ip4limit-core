@@ -1,7 +1,7 @@
 use axum::{Router, extract::State, http::StatusCode, routing::post};
 use ip4limit::{
     controllers,
-    models::AppState,
+    models::{AppState, Mode},
     services::{rate_limiter::FixedWindowRateLimiter, webhook::BlockedWebhook},
 };
 use std::{net::SocketAddr, sync::Arc, time::Duration};
@@ -55,8 +55,17 @@ async fn start_server(app: Router) -> TestServer {
 ///
 /// A running ip4limit test server using a 60-second window.
 async fn start_ip4limit(limit: u64, webhook: Option<BlockedWebhook>) -> TestServer {
+    start_ip4limit_with_mode(limit, webhook, Mode::Enforce).await
+}
+
+/// Starts ip4limit with an explicit enforcement mode.
+async fn start_ip4limit_with_mode(
+    limit: u64,
+    webhook: Option<BlockedWebhook>,
+    mode: Mode,
+) -> TestServer {
     let limiter = FixedWindowRateLimiter::new(limit, 60);
-    let state = Arc::new(AppState::new(limiter, webhook));
+    let state = Arc::new(AppState::with_mode(limiter, webhook, mode));
     start_server(controllers::router(state)).await
 }
 
@@ -139,6 +148,51 @@ async fn health_is_always_ok_and_does_not_consume_quota() {
         StatusCode::TOO_MANY_REQUESTS
     );
     assert_eq!(get_status(&client, &health).await, StatusCode::OK);
+}
+
+/// Verifies that observe mode counts over-limit requests without rejecting them.
+#[tokio::test]
+async fn observe_mode_returns_ok_after_the_limit() {
+    let server = start_ip4limit_with_mode(1, None, Mode::Observe).await;
+    let client = reqwest::Client::new();
+    let check = format!("http://{}/check/203.0.113.10", server.address);
+
+    assert_eq!(get_status(&client, &check).await, StatusCode::OK);
+    assert_eq!(get_status(&client, &check).await, StatusCode::OK);
+    assert_eq!(get_status(&client, &check).await, StatusCode::OK);
+}
+
+/// Verifies that observe mode still sends the first-over-limit notification.
+#[tokio::test]
+async fn observe_mode_sends_the_blocked_webhook_once() {
+    let (sender, mut receiver) = mpsc::channel(4);
+    let callback = start_server(
+        Router::new()
+            .route("/blocked", post(capture_webhook))
+            .with_state(sender),
+    )
+    .await;
+    let webhook_url = format!("http://{}/blocked", callback.address);
+    let webhook = BlockedWebhook::new(&webhook_url).expect("webhook should be valid");
+    let server = start_ip4limit_with_mode(1, Some(webhook), Mode::Observe).await;
+    let client = reqwest::Client::new();
+    let check = format!("http://{}/check/203.0.113.10", server.address);
+
+    assert_eq!(get_status(&client, &check).await, StatusCode::OK);
+    assert_eq!(get_status(&client, &check).await, StatusCode::OK);
+    assert_eq!(get_status(&client, &check).await, StatusCode::OK);
+
+    let body = timeout(Duration::from_secs(2), receiver.recv())
+        .await
+        .expect("webhook should arrive")
+        .expect("webhook channel should remain open");
+    assert_eq!(body, r#"{"ip":"203.0.113.10"}"#);
+    assert!(
+        timeout(Duration::from_millis(150), receiver.recv())
+            .await
+            .is_err(),
+        "observe mode should notify only once per window"
+    );
 }
 
 /// Verifies that one JSON callback is sent for repeated blocked requests.

@@ -36,7 +36,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .as_deref()
         .map(BlockedWebhook::new)
         .transpose()?;
-    let state: SharedState = Arc::new(AppState::new(limiter, blocked_webhook));
+    if !config.mode.enforces() && blocked_webhook.is_none() {
+        eprintln!(
+            "ip4limit: warning: MODE=observe without BLOCKED_WEBHOOK_URL; over-limit events will not be externally visible"
+        );
+    }
+    let state: SharedState = Arc::new(AppState::with_mode(limiter, blocked_webhook, config.mode));
     let app = controllers::router(state);
 
     // Binding an IPv4 socket rejects IPv6 connections before Axum sees them.

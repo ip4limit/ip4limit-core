@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const chrome = process.env.CHROME_BIN || 'google-chrome';
 const guides = [
-  { code: 'EN', file: 'en', lang: 'en', breakBefore: 'Protecting file downloads', eyebrow: 'OPERATIONS GUIDE · ENGLISH', subtitle: 'A minimal IPv4 decision service for protecting expensive backend operations.', footer: 'How to install, integrate, operate, and protect file downloads' },
-  { code: 'ES', file: 'es', lang: 'es', breakBefore: 'Protección de descargas de archivos', eyebrow: 'GUÍA DE OPERACIONES · ESPAÑOL', subtitle: 'Un servicio IPv4 mínimo para proteger operaciones costosas del backend.', footer: 'Instalación, integración, operación y protección de descargas' },
-  { code: 'JA', file: 'ja', lang: 'ja', breakBefore: 'ファイルダウンロードの保護', eyebrow: '運用ガイド · 日本語', subtitle: '高コストなバックエンド処理を守る、最小構成の IPv4 判定サービス。', footer: 'インストール、連携、運用、ファイルダウンロード保護' },
-  { code: 'KO', file: 'ko', lang: 'ko', breakBefore: '차단 웹훅', eyebrow: '운영 가이드 · 한국어', subtitle: '비용이 큰 백엔드 작업을 보호하는 최소 구성 IPv4 판단 서비스.', footer: '설치 · 연동 · 운영 · 파일 다운로드 보호' },
-  { code: 'ZH_CN', file: 'zh-cn', lang: 'zh-CN', breakBefore: '阻止通知 Webhook', eyebrow: '运维指南 · 简体中文', subtitle: '用于保护高成本后端操作的精简 IPv4 决策服务。', footer: '安装、集成、运维与文件下载保护' },
+  { code: 'EN', file: 'en', lang: 'en', eyebrow: 'OPERATIONS GUIDE · ENGLISH', subtitle: 'A minimal IPv4 decision service for protecting expensive backend operations.', footer: 'How to install, integrate, operate, and protect file downloads' },
+  { code: 'ES', file: 'es', lang: 'es', eyebrow: 'GUÍA DE OPERACIONES · ESPAÑOL', subtitle: 'Un servicio IPv4 mínimo para proteger operaciones costosas del backend.', footer: 'Instalación, integración, operación y protección de descargas' },
+  { code: 'JA', file: 'ja', lang: 'ja', eyebrow: '運用ガイド · 日本語', subtitle: '高コストなバックエンド処理を守る、最小構成の IPv4 判定サービス。', footer: 'インストール、連携、運用、ファイルダウンロード保護' },
+  { code: 'KO', file: 'ko', lang: 'ko', eyebrow: '운영 가이드 · 한국어', subtitle: '비용이 큰 백엔드 작업을 보호하는 최소 구성 IPv4 판단 서비스.', footer: '설치 · 연동 · 운영 · 파일 다운로드 보호' },
+  { code: 'ZH_CN', file: 'zh-cn', lang: 'zh-CN', eyebrow: '运维指南 · 简体中文', subtitle: '用于保护高成本后端操作的精简 IPv4 决策服务。', footer: '安装、集成、运维与文件下载保护' },
 ];
 
 const escapeHtml = (value) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -23,7 +23,7 @@ function inline(value, sourceDir) {
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 }
 
-function renderMarkdown(markdown, sourceDir, breakBefore) {
+function renderMarkdown(markdown, sourceDir) {
   const lines = markdown.split(/\r?\n/);
   const output = [];
 
@@ -43,8 +43,7 @@ function renderMarkdown(markdown, sourceDir, breakBefore) {
     const heading = line.match(/^(#{1,3})\s+(.+)$/);
     if (heading) {
       const level = heading[1].length;
-      const className = heading[2] === breakBefore ? ' class="page-break"' : '';
-      output.push(`<h${level}${className}>${inline(heading[2], sourceDir)}</h${level}>`);
+      output.push(`<h${level}>${inline(heading[2], sourceDir)}</h${level}>`);
       index += 1;
       continue;
     }
@@ -87,6 +86,7 @@ const styles = `
   html, body { margin: 0; padding: 0; }
   body { color: #14254c; font-family: "Noto Sans", "Noto Sans CJK KR", "Noto Sans CJK JP", sans-serif; font-size: 8.9pt; line-height: 1.38; }
   body.guide-es main { font-size: 8.7pt; line-height: 1.34; }
+  body.guide-zh-cn main { font-size: 8.4pt; line-height: 1.3; }
   .cover { background: linear-gradient(145deg, #102955 0%, #173f84 48%, #2e73e7 100%); color: white; height: 274mm; margin: 0; padding: 17mm 9mm 14mm; page-break-after: always; position: relative; }
   .cover .eyebrow { color: #c7d7f5; font-size: 10pt; letter-spacing: .18em; }
   .cover .hero { position: absolute; left: 9mm; right: 9mm; top: 73mm; }
@@ -98,7 +98,6 @@ const styles = `
   main > h1, main > blockquote { display: none; }
   h2 { border-bottom: 1px solid #cbd8ee; break-after: avoid; color: #102955; font-size: 16.5pt; line-height: 1.2; margin: 5mm 0 2.3mm; padding-bottom: 1.3mm; }
   h2:first-of-type { margin-top: 0; }
-  h2.page-break { break-before: page; margin-top: 0; }
   h3 { break-after: avoid; color: #173f84; font-size: 11.5pt; line-height: 1.25; margin: 3.8mm 0 1.6mm; }
   p { margin: 1.7mm 0; }
   a { color: #2167d9; text-decoration: none; }
@@ -119,13 +118,18 @@ fs.mkdirSync(path.join(root, 'docs', 'pdfs'), { recursive: true });
 for (const guide of guides) {
   const sourcePath = path.join(root, 'docs', `HOW_TO_USE_${guide.code}.md`);
   const outputPath = path.join(root, 'docs', 'pdfs', `how-to-use-${guide.file}.pdf`);
+  const temporaryOutputPath = `${outputPath}.${process.pid}.tmp.pdf`;
   const htmlPath = path.join('/tmp', `ip4limit-${guide.file}-${process.pid}.html`);
-  const content = renderMarkdown(fs.readFileSync(sourcePath, 'utf8'), path.dirname(sourcePath), guide.breakBefore);
+  const content = renderMarkdown(fs.readFileSync(sourcePath, 'utf8'), path.dirname(sourcePath));
   const cover = `<section class="cover"><div class="eyebrow">${guide.eyebrow}</div><div class="hero"><h1>ip4limit</h1><p class="subtitle">${guide.subtitle}</p><div class="tags"><span class="tag">Rust + Axum</span><span class="tag">Fixed window</span><span class="tag">Single server</span><span class="tag">Fail open</span></div></div><div class="footer">${guide.footer}</div></section>`;
   fs.writeFileSync(htmlPath, `<!doctype html><html lang="${guide.lang}"><head><meta charset="utf-8"><style>${styles}</style></head><body class="guide-${guide.file}">${cover}<main>${content}</main></body></html>`);
-  const result = spawnSync(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', `--user-data-dir=/tmp/ip4limit-pdf-${process.pid}`, '--no-pdf-header-footer', `--print-to-pdf=${outputPath}`, `file://${htmlPath}`], { encoding: 'utf8' });
+  const result = spawnSync(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', `--user-data-dir=/tmp/ip4limit-pdf-${process.pid}`, '--no-pdf-header-footer', `--print-to-pdf=${temporaryOutputPath}`, `file://${htmlPath}`], { encoding: 'utf8' });
   if (result.status !== 0) {
+    fs.rmSync(temporaryOutputPath, { force: true });
+    fs.rmSync(htmlPath, { force: true });
     process.stderr.write(result.stderr);
     process.exit(result.status ?? 1);
   }
+  fs.renameSync(temporaryOutputPath, outputPath);
+  fs.rmSync(htmlPath, { force: true });
 }
